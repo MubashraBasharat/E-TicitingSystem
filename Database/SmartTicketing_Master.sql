@@ -1,8 +1,4 @@
-/* ===================================================================
-   00_Setup.sql          Owner: Mubashra
-   Creates the database and removes old objects so every script in this
-   folder can be re-run safely.
-   =================================================================== */
+
 IF DB_ID('SmartTicketingDB') IS NULL
     CREATE DATABASE SmartTicketingDB;
 GO
