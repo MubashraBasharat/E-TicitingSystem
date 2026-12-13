@@ -7,12 +7,15 @@ namespace SmartETicketing.Forms;
 /// <summary>
 /// Module 5 (FR-13 booking history) and Module 8 (FR-12 cancellation): the customer sees bookings,
 /// the tickets of the selected booking and the refunds, and can cancel an Active ticket.
+/// The refund depends on the time left (CancellationPolicy), and the customer sees it before confirming.
+/// A second button opens the events that were moved to a new time.
 /// </summary>
 public class MyBookingsForm : Form
 {
     private readonly int _customerId;
     private readonly BookingRepository _bookings = new();
     private readonly RefundRepository _refunds = new();
+    private readonly RescheduleRepository _reschedule = new();
 
     private readonly DataGridView _gridBookings = new();
     private readonly DataGridView _gridTickets = new();
@@ -84,8 +87,18 @@ public class MyBookingsForm : Form
         _btnCancel.Enabled = false;
         _btnCancel.Click += (_, _) => CancelSelectedTicket();
         Controls.Add(_btnCancel);
-        Controls.Add(Theme.MakeLabel("A ticket can be cancelled up to 24 hours before the event. Its price is then refunded.",
+        Controls.Add(Theme.MakeLabel("Refund: 100% if 72 hours or more are left, 50% from 24 to 72 hours. No cancellation in the last 24 hours.",
             Theme.Small, Theme.Muted, 264, 631));
+
+        // events that were moved to a new time
+        var btnMoved = Theme.MakeButton("Rescheduled events", ButtonKind.Dark, 812, 618, 220, 44);
+        btnMoved.Click += (_, _) =>
+        {
+            using var form = new RescheduleNoticesForm(_customerId);
+            form.ShowDialog(this);
+            LoadAll((_gridBookings.CurrentRow?.DataBoundItem as Booking)?.BookingID);   // refresh after a refund
+        };
+        Controls.Add(btnMoved);
     }
 
     private void LoadAll(int? keepBooking = null)
@@ -139,13 +152,25 @@ public class MyBookingsForm : Form
         if (_gridTickets.CurrentRow?.DataBoundItem is not IssuedTicket ticket) return;
         int? bookingId = (_gridBookings.CurrentRow?.DataBoundItem as Booking)?.BookingID;
 
-        if (!Theme.Confirm(this,
-                $"Cancel ticket {ticket.TicketCode}?\nA refund request is created for the price of this ticket.",
-                "Cancel ticket"))
-            return;
-
         try
         {
+            // 1) what would the customer get? (from the CancellationPolicy table)
+            CancelPreview preview = _reschedule.GetCancelPreview(ticket.TicketID, _customerId);
+            if (!preview.CanCancel)
+            {
+                Theme.ShowInfo(this, "This ticket can no longer be cancelled. Less than 24 hours are left before the event.");
+                return;
+            }
+
+            // 2) ask with the real numbers
+            if (!Theme.Confirm(this,
+                    $"Cancel ticket {ticket.TicketCode}?\n\n" +
+                    $"Refund: {Theme.Pkr(preview.RefundAmount)} ({preview.RefundPercent:0}%)\n" +
+                    $"Cancellation charge: {Theme.Pkr(preview.PenaltyAmount)}",
+                    "Cancel ticket"))
+                return;
+
+            // 3) cancel
             var refund = _refunds.CancelTicket(ticket.TicketID, _customerId);
             Theme.ShowInfo(this, $"The ticket is cancelled. A refund of {Theme.Pkr(refund.Amount)} is pending.");
             LoadAll(bookingId);
