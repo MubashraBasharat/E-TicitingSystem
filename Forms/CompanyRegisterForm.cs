@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using SmartETicketing.Data;
 using SmartETicketing.Models;
 using SmartETicketing.UI;
@@ -6,32 +5,41 @@ using SmartETicketing.UI;
 namespace SmartETicketing.Forms;
 
 /// <summary>
-/// Module 2: register a new company (companyId = null) or edit an existing company's details.
+/// Module 2: register a new company (companyId = null) or edit an existing company's contact details.
 /// A new company starts as Pending; an Admin approves it before it can create events.
 /// </summary>
-public class CompanyRegisterForm : Form
+public class CompanyRegisterForm : CompanyScreenForm
 {
     private readonly int? _companyId;
-    private readonly CompanyPortalRepository _repo = new();
 
-    private readonly TextBox _txtName = new();
-    private readonly TextBox _txtRegNo = new();
-    private readonly TextBox _txtEmail = new();
-    private readonly TextBox _txtPhone = new();
-    private RoundedPanel _statusCard = null!;
-    private Label _lblStatusTitle = null!;
-    private Label _lblStatusText = null!;
+    private FormField<TextBox> _fName = null!;
+    private FormField<TextBox> _fReg = null!;
+    private FormField<TextBox> _fPhone = null!;
+    private FormField<TextBox> _fEmail = null!;
+    private RoundedPanel _formCard = null!;
+    private RoundedPanel _successCard = null!;
+    private Label _lblSuccess = null!;
     private RoundedButton _btnSubmit = null!;
+
+    // edit mode: status side panel
+    private StatusPill _pill = null!;
+    private Label _lblStatusText = null!;
+    private Label _lblRegValue = null!;
+    private Label _lblSinceValue = null!;
+
+    private CompanyRecord? _loaded;
 
     /// <summary>Set after a successful registration so the caller can continue with the new company.</summary>
     public int? RegisteredCompanyId { get; private set; }
 
-    public CompanyRegisterForm(int? companyId = null)
+    public CompanyRegisterForm(int? companyId = null, ICompanyPortalRepository? repo = null)
+        : base(companyId == null ? "Register company" : "Company profile",
+               companyId == null ? "Home  /  Company  /  Register" : "Home  /  Company  /  Profile",
+               companyId == null ? "Register your company" : "Company profile",
+               new Size(1000, 540), repo)
     {
         _companyId = companyId;
 
-        SuspendLayout();
-        Theme.ApplyForm(this, companyId == null ? "Register company" : "Company profile", new Size(820, 580));
         BuildUi();
         ResumeLayout(false);
 
@@ -42,162 +50,204 @@ public class CompanyRegisterForm : Form
 
     private void BuildUi()
     {
-        Theme.AddHeader(this,
-            IsEdit ? "Home  /  Company  /  Profile" : "Home  /  Company  /  Register",
-            IsEdit ? "Company profile" : "Register your company");
+        if (IsEdit) BuildStatusPanel(); else BuildStepsPanel();
 
-        var card = Theme.Card(28, 124, 764, 420);
+        // ---- the form ----
+        _formCard = Theme.Card(384, 118, 588, 380);
+        _fName = AddField(_formCard, nameof(CompanyRecord.CompanyName), "Company name",
+            new TextBox { MaxLength = 100, PlaceholderText = "e.g. Lahore Live Events" }, 20, 20, 548);
+        _fReg = AddField(_formCard, nameof(CompanyRecord.RegistrationNo), "Registration no.",
+            new TextBox { MaxLength = 30, PlaceholderText = "e.g. REG-2024-015" }, 20, 92, 268);
+        _fPhone = AddField(_formCard, nameof(CompanyRecord.Phone), "Phone",
+            new TextBox { MaxLength = 20, PlaceholderText = "0300-1234567" }, 300, 92, 268, optional: true);
+        _fEmail = AddField(_formCard, nameof(CompanyRecord.Email), "Email",
+            new TextBox { MaxLength = 100, PlaceholderText = "contact@company.pk" }, 20, 164, 548, optional: true);
+        _fReg.ShowHint(IsEdit ? "The registration number cannot be changed." : "Letters, numbers and dashes. Must be unique.");
 
-        _txtName.MaxLength = 100;
-        _txtName.PlaceholderText = "e.g. Lahore Live Events";
-        CompanyFormKit.Field(card, "Company name *", _txtName, 24, 24, 340);
+        CompanyFormKit.Note(_formCard, "Customers and the platform admin use these details to reach your company.", 20, 242, 548);
 
-        _txtRegNo.MaxLength = 30;
-        _txtRegNo.PlaceholderText = "e.g. REG-2024-015";
-        CompanyFormKit.Field(card, "Registration number *", _txtRegNo, 380, 24, 360);
-        CompanyFormKit.Note(card, "Letters, numbers and dashes. Must be unique.", 380, 80, 360);
-
-        _txtEmail.MaxLength = 100;
-        _txtEmail.PlaceholderText = "contact@company.pk";
-        CompanyFormKit.Field(card, "Contact email", _txtEmail, 24, 116, 340);
-
-        _txtPhone.MaxLength = 20;
-        _txtPhone.PlaceholderText = "0300-1234567";
-        CompanyFormKit.Field(card, "Contact phone", _txtPhone, 380, 116, 360);
-        CompanyFormKit.Note(card, "Email and phone are optional but help customers reach you.", 24, 172, 716);
-
-        // status strip: explains what happens next / shows the current status
-        _statusCard = Theme.Card(24, 212, 716, 100, Theme.AmberSoft, 14);
-        _lblStatusTitle = Theme.MakeLabel("", Theme.BodyBold, Theme.AmberText, 20, 14);
-        _lblStatusText = new Label
-        {
-            Font = Theme.Body,
-            ForeColor = Theme.AmberText,
-            AutoSize = true,
-            MaximumSize = new Size(676, 0),
-            Location = new Point(20, 42)
-        };
-        _statusCard.Controls.Add(_lblStatusTitle);
-        _statusCard.Controls.Add(_lblStatusText);
-        card.Controls.Add(_statusCard);
-
-        _btnSubmit = Theme.MakeButton(IsEdit ? "Save changes" : "Register company", ButtonKind.Primary, 24, 340, 350, 48);
+        _btnSubmit = Theme.MakeButton(IsEdit ? "Save changes" : "Register company", ButtonKind.Primary, 20, 300, 268, 46);
         _btnSubmit.Click += (_, _) => Submit();
-        card.Controls.Add(_btnSubmit);
-
-        var btnClose = Theme.MakeButton(IsEdit ? "Close" : "Clear form", ButtonKind.Light, 390, 340, 350, 48);
-        btnClose.Click += (_, _) =>
+        var btnSecond = Theme.MakeButton(IsEdit ? "Close" : "Clear form", ButtonKind.Light, 300, 300, 268, 46);
+        btnSecond.Click += (_, _) =>
         {
             if (IsEdit) Close();
             else ClearForm();
         };
-        card.Controls.Add(btnClose);
+        _formCard.Controls.Add(_btnSubmit);
+        _formCard.Controls.Add(btnSecond);
+        Controls.Add(_formCard);
 
-        Controls.Add(card);
-        ShowStatus(IsEdit ? "" : "Pending");
+        // ---- shown instead of the form after a successful registration ----
+        _successCard = Theme.Card(384, 118, 588, 380);
+        _successCard.Visible = false;
+        _successCard.Controls.Add(Theme.MakeLabel("Registration submitted", Theme.Heading, Theme.Navy, 24, 28));
+        _lblSuccess = new Label
+        {
+            Font = Theme.Body,
+            ForeColor = Theme.Navy,
+            AutoSize = true,
+            MaximumSize = new Size(536, 0),
+            Location = new Point(26, 90)
+        };
+        _successCard.Controls.Add(_lblSuccess);
+        var done = Theme.MakeButton("Done", ButtonKind.Dark, 24, 300, 540, 46);
+        done.Click += (_, _) =>
+        {
+            DialogResult = DialogResult.OK;
+            Close();
+        };
+        _successCard.Controls.Add(done);
+        Controls.Add(_successCard);
+
+        AcceptButton = _btnSubmit;
     }
 
+    /// <summary>Register mode: the three steps a company goes through.</summary>
+    private void BuildStepsPanel()
+    {
+        var card = Theme.Card(28, 118, 340, 380, Theme.Navy, 22);
+        card.Controls.Add(Theme.MakeLabel("How it works", Theme.Title, Color.White, 24, 22));
+
+        string[,] steps =
+        {
+            { "Register", "Tell us who you are. It takes a minute." },
+            { "Admin review", "A platform admin checks and approves your company." },
+            { "Start selling", "Add venues and events, then set your ticket prices." }
+        };
+        for (int i = 0; i < 3; i++)
+        {
+            int y = 84 + i * 92;
+            var badge = Theme.Card(24, y, 34, 34, Theme.Amber, 17);
+            badge.Controls.Add(new Label
+            {
+                Text = (i + 1).ToString(),
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = Theme.BodyBold,
+                ForeColor = Theme.Navy
+            });
+            card.Controls.Add(badge);
+            card.Controls.Add(Theme.MakeLabel(steps[i, 0], Theme.BodyBold, Color.White, 72, y));
+            CompanyFormKit.Note(card, steps[i, 1], 72, y + 24, 240, Theme.OnNavy);
+        }
+        Controls.Add(card);
+    }
+
+    /// <summary>Edit mode: current approval status and key facts.</summary>
+    private void BuildStatusPanel()
+    {
+        var card = Theme.Card(28, 118, 340, 380, Theme.Navy, 22);
+        card.Controls.Add(Theme.MakeLabel("Approval status", Theme.Small, Theme.Amber, 24, 24));
+        _pill = new StatusPill { Location = new Point(24, 48) };
+        card.Controls.Add(_pill);
+        _lblStatusText = new Label
+        {
+            Font = Theme.Body,
+            ForeColor = Theme.OnNavy,
+            AutoSize = true,
+            MaximumSize = new Size(292, 0),
+            Location = new Point(24, 90)
+        };
+        card.Controls.Add(_lblStatusText);
+
+        card.Controls.Add(Theme.MakeLabel("Registration no.", Theme.Small, Theme.Amber, 24, 224));
+        _lblRegValue = Theme.MakeLabel("", Theme.Title, Color.White, 24, 244);
+        card.Controls.Add(_lblRegValue);
+        card.Controls.Add(Theme.MakeLabel("Registered on", Theme.Small, Theme.Amber, 24, 296));
+        _lblSinceValue = Theme.MakeLabel("", Theme.Title, Color.White, 24, 316);
+        card.Controls.Add(_lblSinceValue);
+        Controls.Add(card);
+    }
+
+    protected override void OnSaveRequested() => Submit();
+
+    // ---------- data ----------
     private void LoadCompany()
     {
-        if (!IsEdit) return;
-        try
-        {
-            var c = _repo.GetCompany(_companyId!.Value);
-            if (c == null)
-            {
-                Theme.ShowError(this, "This company could not be found.");
-                Close();
-                return;
-            }
-            _txtName.Text = c.CompanyName;
-            _txtRegNo.Text = c.RegistrationNo;
-            _txtRegNo.ReadOnly = true;            // the registration number identifies the company and is not editable
-            _txtEmail.Text = c.Email ?? "";
-            _txtPhone.Text = c.Phone ?? "";
-            ShowStatus(c.Status);
-        }
-        catch (Exception ex)
-        {
-            Theme.ShowError(this, ex.Message);
-        }
-    }
+        if (!IsEdit) { _fName.FocusInput(); return; }
 
-    private void ShowStatus(string status)
-    {
-        var (back, fore) = status == "" ? (Theme.AmberSoft, Theme.AmberText) : CompanyFormKit.CompanyStatusColors(status);
-        _statusCard.FillColor = back;
-        _lblStatusTitle.ForeColor = fore;
-        _lblStatusText.ForeColor = fore;
-
-        (_lblStatusTitle.Text, _lblStatusText.Text) = status switch
+        CompanyRecord? company = null;
+        if (!TryRun(() => company = Repo.GetCompany(_companyId!.Value))) return;
+        if (company == null)
         {
-            "Pending" when IsEdit => ("Status: Pending approval", "An admin has not reviewed your company yet. You can edit your details meanwhile; events unlock after approval."),
-            "Approved"  => ("Status: Approved", "Your company is approved. You can create venues, events and sell tickets."),
-            "Rejected"  => ("Status: Rejected", "An admin rejected this registration. Please contact the platform admin."),
-            "Suspended" => ("Status: Suspended", "Your company is suspended, so new events and bookings are blocked. Contact the platform admin."),
-            _           => ("What happens next", "After you register, your company is Pending. A platform admin reviews it. " +
-                            "Once it is Approved you can create events and sell tickets.")
+            Theme.ShowError(this, "This company could not be found.");
+            Close();
+            return;
+        }
+
+        _loaded = company;
+        Populate(() =>
+        {
+            _fName.Input.Text = company.CompanyName;
+            _fReg.Input.Text = company.RegistrationNo;
+            _fPhone.Input.Text = company.Phone ?? "";
+            _fEmail.Input.Text = company.Email ?? "";
+        });
+        _fReg.Lock(true);
+
+        _pill.SetStatus(company.Status, CompanyFormKit.CompanyStatusColors(company.Status));
+        _lblRegValue.Text = company.RegistrationNo;
+        _lblSinceValue.Text = company.CreatedAt.ToString("dd MMM yyyy");
+        _lblStatusText.Text = company.Status switch
+        {
+            "Approved" => "Your company is approved. You can create venues and events and sell tickets.",
+            "Pending" => "An admin has not reviewed your company yet. You can keep editing your details; events unlock after approval.",
+            "Rejected" => "An admin rejected this registration. Please contact the platform admin.",
+            "Suspended" => "Your company is suspended, so new events and bookings are blocked. Contact the platform admin.",
+            _ => ""
         };
+        _fName.FocusInput();
     }
 
     private void ClearForm()
     {
-        _txtName.Clear();
-        _txtRegNo.Clear();
-        _txtEmail.Clear();
-        _txtPhone.Clear();
-        _txtName.Focus();
+        if (!ConfirmDiscard()) return;
+        Populate(() =>
+        {
+            _fName.Input.Clear();
+            _fReg.Input.Clear();
+            _fPhone.Input.Clear();
+            _fEmail.Input.Clear();
+        });
+        ClearErrors();
+        _fName.FocusInput();
     }
+
+    private static string? NullIfBlank(string text) => text.Length == 0 ? null : text;
 
     private void Submit()
     {
-        string name = _txtName.Text.Trim();
-        string regNo = _txtRegNo.Text.Trim();
-        string email = _txtEmail.Text.Trim();
-        string phone = _txtPhone.Text.Trim();
+        if (!_formCard.Visible) return;
 
-        if (name.Length < 2)
-        { CompanyFormKit.Fail(this, _txtName, "Please enter the company name (at least 2 characters)."); return; }
-        if (!Regex.IsMatch(regNo, @"^[A-Za-z0-9\-/]{3,30}$"))
-        { CompanyFormKit.Fail(this, _txtRegNo, "The registration number needs 3 to 30 letters, numbers or dashes."); return; }
-        if (email.Length > 0 && !Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$"))
-        { CompanyFormKit.Fail(this, _txtEmail, "That email address does not look right. Example: name@company.pk"); return; }
-        if (phone.Length > 0 && !Regex.IsMatch(phone, @"^[0-9+\-\s()]{7,20}$"))
-        { CompanyFormKit.Fail(this, _txtPhone, "Enter a phone number with 7 to 20 digits (spaces, + and - are fine)."); return; }
+        var company = new CompanyRecord
+        {
+            CompanyID = _companyId ?? 0,
+            CompanyName = _fName.Input.Text.Trim(),
+            RegistrationNo = _fReg.Input.Text.Trim(),
+            Phone = NullIfBlank(_fPhone.Input.Text.Trim()),
+            Email = NullIfBlank(_fEmail.Input.Text.Trim()),
+            Status = _loaded?.Status ?? "Pending"
+        };
+        if (!ShowErrors(company.Validate())) return;
 
-        _btnSubmit.Enabled = false;
-        try
+        if (IsEdit)
         {
-            var company = new CompanyRecord
-            {
-                CompanyID = _companyId ?? 0,
-                CompanyName = name,
-                RegistrationNo = regNo,
-                Email = email.Length > 0 ? email : null,
-                Phone = phone.Length > 0 ? phone : null
-            };
+            if (!TryRun(() => Repo.UpdateCompany(company))) return;
+            ResetDirty();
+            Toast("Company details saved.");
+            return;
+        }
 
-            if (IsEdit)
-            {
-                _repo.UpdateCompany(company);
-                Theme.ShowInfo(this, "Company details saved.");
-            }
-            else
-            {
-                RegisteredCompanyId = _repo.RegisterCompany(company);
-                Theme.ShowInfo(this, $"Registration submitted (company #{RegisteredCompanyId}).\n\n" +
-                                     "Your company is Pending. You can start using the dashboard once an admin approves it.");
-                DialogResult = DialogResult.OK;
-                Close();
-            }
-        }
-        catch (Exception ex)
-        {
-            Theme.ShowError(this, ex.Message);
-        }
-        finally
-        {
-            _btnSubmit.Enabled = true;
-        }
+        int id = 0;
+        if (!TryRun(() => id = Repo.RegisterCompany(company))) return;
+
+        RegisteredCompanyId = id;
+        ResetDirty();
+        _lblSuccess.Text = $"Thank you. {company.CompanyName} was registered as company #{id}.\n\n" +
+                           "Its status is Pending. A platform admin will review it, and you can start creating events once it is Approved.";
+        _formCard.Visible = false;
+        _successCard.Visible = true;
+        AcceptButton = null;
     }
 }

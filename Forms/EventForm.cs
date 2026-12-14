@@ -5,342 +5,772 @@ using SmartETicketing.UI;
 namespace SmartETicketing.Forms;
 
 /// <summary>
-/// Module 4: create, edit and cancel the company's events.
-/// Pick an event on the left to edit it, or fill the form on the right to create a new one.
+/// Module 4: the event planner. Pick an event on the left, or create a new one.
+/// Details = what/where/when. Plan &amp; money = seats, tickets, commission and a readiness checklist.
+/// History = every reschedule with its reason. Reschedule opens an inline panel (no extra window).
 /// </summary>
-public class EventForm : Form
+public class EventForm : CompanyScreenForm
 {
-    private static readonly string[] Statuses = { "Upcoming", "Active", "Completed", "Cancelled" };
+    private const string AllStatuses = "All statuses";
+    private const int TabDetails = 0, TabPlan = 1, TabHistory = 2;
 
     private readonly int _companyId;
-    private readonly CompanyPortalRepository _repo = new();
-
     private readonly DataGridView _grid = new();
+    private readonly DataGridView _tierGrid = new();
+    private readonly DataGridView _historyGrid = new();
     private readonly TextBox _txtSearch = new();
     private readonly ComboBox _cboFilter = new();
-    private readonly TextBox _txtTitle = new();
-    private readonly TextBox _txtDesc = new();
-    private readonly ComboBox _cboCategory = new();
-    private readonly ComboBox _cboVenue = new();
-    private readonly ComboBox _cboStatus = new();
-    private readonly DateTimePicker _dtpStartDate = CompanyFormKit.DatePicker();
-    private readonly DateTimePicker _dtpStartTime = CompanyFormKit.TimePicker();
-    private readonly DateTimePicker _dtpEndDate = CompanyFormKit.DatePicker();
-    private readonly DateTimePicker _dtpEndTime = CompanyFormKit.TimePicker();
-    private Label _lblMode = null!;
+    private readonly Label[] _checks = new Label[4];
+
+    // list
     private Label _lblCount = null!;
-    private Label _lblDescCount = null!;
-    private Label _lblSold = null!;
+    private Label _lblEmpty = null!;
+
+    // main area
+    private Panel _main = null!;
+    private Panel _paneDetails = null!;
+    private Panel _panePlan = null!;
+    private Panel _paneHistory = null!;
+    private SegmentedTabs _tabs = null!;
+    private StatusPill _pill = null!;
+    private FormField<TextBox> _fTitle = null!;
+    private FormField<TextBox> _fDesc = null!;
+    private FormField<ComboBox> _fCategory = null!;
+    private FormField<ComboBox> _fVenue = null!;
+    private FormField<DateTimePicker> _fDate = null!;
+    private FormField<ComboBox> _fStart = null!;
+    private FormField<ComboBox> _fEnd = null!;
+    private Label _lblChars = null!;
+    private Label _statSeats = null!;
+    private Label _statSeatsSub = null!;
+    private Label _statGross = null!;
+    private Label _statNet = null!;
+    private Label _planEmpty = null!;
+    private Label _historyEmpty = null!;
     private RoundedButton _btnSave = null!;
-    private RoundedButton _btnTickets = null!;
+    private RoundedButton _btnReschedule = null!;
+    private RoundedButton _btnAdvance = null!;
     private RoundedButton _btnCancelEvent = null!;
-    private Control[] _editable = Array.Empty<Control>();
+
+    // reschedule panel
+    private Panel _resched = null!;
+    private FormField<DateTimePicker> _rDate = null!;
+    private FormField<ComboBox> _rStart = null!;
+    private FormField<ComboBox> _rEnd = null!;
+    private FormField<ComboBox> _rVenue = null!;
+    private FormField<TextBox> _rReason = null!;
+    private Label _lblCurrent = null!;
 
     private CompanyRecord? _company;
+    private EventItem? _current;
     private List<EventItem> _all = new();
     private int _editingId;          // 0 = creating a new event
-    private bool _loading;
+    private int _venueCount;
+    private bool _binding;
+    private bool _syncing;
+    private TimeSpan _duration = TimeSpan.FromHours(3);
 
-    public EventForm(int companyId)
+    public EventForm(int companyId, ICompanyPortalRepository? repo = null)
+        : base("Events", "Home  /  Company  /  Events", "Your events", new Size(1200, 600), repo)
     {
         _companyId = companyId;
-
-        SuspendLayout();
-        Theme.ApplyForm(this, "Events", new Size(1180, 700));
         BuildUi();
         ResumeLayout(false);
-
         Shown += (_, _) => LoadAll();
     }
 
+    private IEnumerable<IFormField> Inputs => new IFormField[] { _fTitle, _fDesc, _fCategory, _fVenue, _fDate, _fStart, _fEnd };
+
+    // =====================================================================================
+    //  layout
+    // =====================================================================================
     private void BuildUi()
     {
-        Theme.AddHeader(this, "Home  /  Company  /  Events", "Your events");
+        BuildList();
 
-        // ---- left: list ----
-        var list = Theme.Card(28, 124, 640, 540);
-        _txtSearch.SetBounds(16, 16, 270, 28);
-        _txtSearch.Font = Theme.Body;
-        _txtSearch.PlaceholderText = "Search events";
+        var card = Theme.Card(604, 118, 568, 462);
+        BuildMain(card);
+        BuildReschedule(card);
+        Controls.Add(card);
+    }
+
+    private void BuildList()
+    {
+        var list = Theme.Card(28, 118, 560, 462);
+
+        _txtSearch.PlaceholderText = "Search title or venue";
         _txtSearch.TextChanged += (_, _) => ApplyFilter();
-        list.Controls.Add(_txtSearch);
+        list.Controls.Add(CompanyFormKit.Inset(_txtSearch, 16, 14, 250));
 
         _cboFilter.DropDownStyle = ComboBoxStyle.DropDownList;
-        _cboFilter.Font = Theme.Body;
-        _cboFilter.Items.Add("All statuses");
-        _cboFilter.Items.AddRange(Statuses);
+        _cboFilter.Items.Add(AllStatuses);
+        _cboFilter.Items.AddRange(PortalRules.EventStatuses);
         _cboFilter.SelectedIndex = 0;
-        _cboFilter.SetBounds(298, 16, 150, 28);
         _cboFilter.SelectedIndexChanged += (_, _) => ApplyFilter();
-        list.Controls.Add(_cboFilter);
+        list.Controls.Add(CompanyFormKit.Inset(_cboFilter, 274, 14, 150));
 
-        _lblCount = Theme.MakeLabel("", Theme.Small, Theme.Muted, 462, 21);
+        _lblCount = Theme.MakeLabel("", Theme.Small, Theme.Muted, 436, 23);
         list.Controls.Add(_lblCount);
 
         Theme.StyleGrid(_grid);
-        Theme.AddColumn(_grid, "Event", "Title", 34);
-        Theme.AddColumn(_grid, "Venue", "VenueName", 24);
-        Theme.AddColumn(_grid, "Starts", "StartTime", 26, "dd MMM yyyy, h:mm tt");
-        Theme.AddColumn(_grid, "Status", "Status", 16, null, true);
-        _grid.SetBounds(16, 60, 608, 464);
+        Theme.AddColumn(_grid, "Event", nameof(EventItem.Title), 30);
+        Theme.AddColumn(_grid, "Venue", nameof(EventItem.VenueName), 20);
+        Theme.AddColumn(_grid, "Starts", nameof(EventItem.StartTime), 22, "dd MMM, h:mm tt");
+        CompanyFormKit.AddNumberColumn(_grid, "Sold", nameof(EventItem.TicketsSold), 10);
+        Theme.AddColumn(_grid, "Status", nameof(EventItem.Status), 18, null, true);
+        CompanyFormKit.HighlightRescheduled(_grid);
+        _grid.SetBounds(16, 60, 528, 386);
         _grid.SelectionChanged += (_, _) => OnRowSelected();
+        _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) _fTitle.FocusInput(); };
         list.Controls.Add(_grid);
+        _lblEmpty = CompanyFormKit.AttachEmptyState(_grid);
         Controls.Add(list);
-
-        // ---- right: details form ----
-        var form = Theme.Card(688, 124, 464, 540);
-        _lblMode = Theme.MakeLabel("Create a new event", Theme.Title, Theme.Navy, 24, 14);
-        form.Controls.Add(_lblMode);
-
-        _txtTitle.MaxLength = 150;
-        _txtTitle.PlaceholderText = "e.g. Spring Music Night";
-        CompanyFormKit.Field(form, "Event title *", _txtTitle, 24, 52, 416);
-
-        _txtDesc.Multiline = true;
-        _txtDesc.ScrollBars = ScrollBars.Vertical;
-        _txtDesc.MaxLength = 500;
-        _txtDesc.PlaceholderText = "What should customers know about this event?";
-        _txtDesc.TextChanged += (_, _) => _lblDescCount.Text = $"{_txtDesc.TextLength} / 500";
-        CompanyFormKit.Field(form, "Description", _txtDesc, 24, 116, 416);
-        _txtDesc.Height = 64;
-        _lblDescCount = Theme.MakeLabel("0 / 500", Theme.Small, Theme.Muted, 380, 120);
-        form.Controls.Add(_lblDescCount);
-
-        _cboCategory.DropDownStyle = ComboBoxStyle.DropDownList;
-        CompanyFormKit.Field(form, "Category *", _cboCategory, 24, 216, 200);
-        _cboVenue.DropDownStyle = ComboBoxStyle.DropDownList;
-        CompanyFormKit.Field(form, "Venue *", _cboVenue, 240, 216, 200);
-
-        CompanyFormKit.Field(form, "Start date *", _dtpStartDate, 24, 280, 200);
-        CompanyFormKit.Field(form, "Start time *", _dtpStartTime, 240, 280, 200);
-        CompanyFormKit.Field(form, "End date *", _dtpEndDate, 24, 344, 200);
-        CompanyFormKit.Field(form, "End time *", _dtpEndTime, 240, 344, 200);
-
-        _cboStatus.DropDownStyle = ComboBoxStyle.DropDownList;
-        _cboStatus.Items.AddRange(Statuses);
-        CompanyFormKit.Field(form, "Status", _cboStatus, 24, 408, 200);
-        _lblSold = Theme.MakeLabel("", Theme.Small, Theme.Muted, 240, 436);
-        form.Controls.Add(_lblSold);
-
-        _btnSave = Theme.MakeButton("Save event", ButtonKind.Primary, 24, 470, 132, 42);
-        _btnSave.Click += (_, _) => SaveEvent();
-        var btnNew = Theme.MakeButton("New", ButtonKind.Light, 164, 470, 72, 42);
-        btnNew.Click += (_, _) => NewEvent();
-        _btnTickets = Theme.MakeButton("Ticket types", ButtonKind.Dark, 244, 470, 112, 42);
-        _btnTickets.Click += (_, _) => OpenTickets(_editingId);
-        _btnCancelEvent = Theme.MakeButton("Cancel event", ButtonKind.Danger, 364, 470, 76, 42);
-        _btnCancelEvent.Text = "Cancel";
-        _btnCancelEvent.Click += (_, _) => CancelEvent();
-        form.Controls.Add(_btnSave);
-        form.Controls.Add(btnNew);
-        form.Controls.Add(_btnTickets);
-        form.Controls.Add(_btnCancelEvent);
-        Controls.Add(form);
-
-        _editable = new Control[] { _txtTitle, _txtDesc, _cboCategory, _cboVenue, _cboStatus,
-                                    _dtpStartDate, _dtpStartTime, _dtpEndDate, _dtpEndTime };
     }
 
-    // ---------- loading ----------
+    private static Panel NewPane() => new() { Bounds = new Rectangle(10, 50, 528, 336), BackColor = Color.White };
+
+    private void BuildMain(RoundedPanel card)
+    {
+        _main = new Panel { Bounds = new Rectangle(10, 10, 548, 442), BackColor = Color.White };
+        card.Controls.Add(_main);
+
+        _tabs = new SegmentedTabs { Bounds = new Rectangle(10, 4, 372, 38) };
+        _tabs.SetItems("Details", "Plan & money", "History");
+        _tabs.SelectedIndexChanged += (_, _) => ShowTab();
+        _main.Controls.Add(_tabs);
+
+        _pill = new StatusPill { Location = new Point(430, 10), Visible = false };
+        _main.Controls.Add(_pill);
+
+        _paneDetails = NewPane();
+        _panePlan = NewPane();
+        _paneHistory = NewPane();
+        _main.Controls.Add(_paneDetails);
+        _main.Controls.Add(_panePlan);
+        _main.Controls.Add(_paneHistory);
+        BuildDetailsPane();
+        BuildPlanPane();
+        BuildHistoryPane();
+
+        // action bar
+        _btnSave = Theme.MakeButton("Create event", ButtonKind.Primary, 10, 392, 122);
+        _btnSave.Click += (_, _) => SaveEvent();
+        var btnNew = Theme.MakeButton("New", ButtonKind.Light, 140, 392, 56);
+        btnNew.Click += (_, _) => NewEvent();
+        _btnReschedule = Theme.MakeButton("Reschedule", ButtonKind.Light, 204, 392, 108);
+        _btnReschedule.Click += (_, _) => OpenReschedule();
+        _btnAdvance = Theme.MakeButton("Start event", ButtonKind.Dark, 320, 392, 104);
+        _btnAdvance.Click += (_, _) => AdvanceStatus();
+        _btnCancelEvent = Theme.MakeButton("Cancel event", ButtonKind.Danger, 432, 392, 106);
+        _btnCancelEvent.Click += (_, _) => CancelEvent();
+        _main.Controls.Add(_btnSave);
+        _main.Controls.Add(btnNew);
+        _main.Controls.Add(_btnReschedule);
+        _main.Controls.Add(_btnAdvance);
+        _main.Controls.Add(_btnCancelEvent);
+
+        _paneDetails.BringToFront();
+        ShowTab();
+    }
+
+    private void BuildDetailsPane()
+    {
+        _fTitle = AddField(_paneDetails, nameof(EventItem.Title), "Title",
+            new TextBox { MaxLength = 150, PlaceholderText = "e.g. Spring Music Night" }, 0, 0, 528);
+        _fCategory = AddField(_paneDetails, nameof(EventItem.CategoryID), "Category",
+            new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, 0, 72, 254);
+        _fVenue = AddField(_paneDetails, nameof(EventItem.VenueID), "Venue",
+            new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, 274, 72, 254);
+        _fDate = AddField(_paneDetails, nameof(EventItem.StartTime), "Date", CompanyFormKit.DatePicker(), 0, 144, 162);
+        _fStart = AddField(_paneDetails, "StartClock", "Starts",
+            new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, 183, 144, 162);
+        _fEnd = AddField(_paneDetails, nameof(EventItem.EndTime), "Ends",
+            new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, 366, 144, 162);
+        CompanyFormKit.FillTimes(_fStart.Input);
+        CompanyFormKit.FillTimes(_fEnd.Input);
+        _fDesc = AddField(_paneDetails, nameof(EventItem.Description), "Description",
+            new TextBox { Multiline = true, MaxLength = PortalRules.MaxDescription, ScrollBars = ScrollBars.Vertical },
+            0, 216, 528, optional: true, inputHeight: 56);
+
+        _lblChars = Theme.MakeLabel($"0 / {PortalRules.MaxDescription}", Theme.Small, Theme.Muted, 466, 219);
+        _paneDetails.Controls.Add(_lblChars);
+        _lblChars.BringToFront();
+        _fDesc.Input.TextChanged += (_, _) => _lblChars.Text = $"{_fDesc.Input.TextLength} / {PortalRules.MaxDescription}";
+
+        // the end time follows the start time (same duration) until the user changes the end itself
+        _fStart.Input.SelectedIndexChanged += (_, _) => OnStartChanged();
+        _fEnd.Input.SelectedIndexChanged += (_, _) => OnEndChanged();
+    }
+
+    private void BuildPlanPane()
+    {
+        var summary = Theme.Card(0, 0, 528, 88, Theme.Navy, 18);
+        (_statSeats, _statSeatsSub) = AddStat(summary, 20, "Seats planned");
+        (_statGross, var grossSub) = AddStat(summary, 196, "If sold out");
+        (_statNet, var netSub) = AddStat(summary, 372, "You receive");
+        grossSub.Text = "gross sales";
+        netSub.Text = "after commission";
+        _panePlan.Controls.Add(summary);
+
+        Theme.StyleGrid(_tierGrid);
+        Theme.AddColumn(_tierGrid, "Type", nameof(TierItem.TierName), 18);
+        CompanyFormKit.AddNumberColumn(_tierGrid, "Price", nameof(TierItem.Price), 20);
+        CompanyFormKit.AddNumberColumn(_tierGrid, "Seats", nameof(TierItem.Capacity), 16);
+        CompanyFormKit.AddNumberColumn(_tierGrid, "You get", nameof(TierItem.NetPerTicket), 20);
+        Theme.AddColumn(_tierGrid, "Refund", nameof(TierItem.RefundShort), 26);
+        _tierGrid.SetBounds(0, 100, 528, 156);
+        _panePlan.Controls.Add(_tierGrid);
+
+        for (int i = 0; i < _checks.Length; i++)
+        {
+            _checks[i] = Theme.MakeLabel("", Theme.Small, Theme.Muted, (i % 2) * 176, 268 + (i / 2) * 26);
+            _panePlan.Controls.Add(_checks[i]);
+        }
+
+        var btnTickets = Theme.MakeButton("Edit ticket types", ButtonKind.Dark, 372, 266, 156, 40);
+        btnTickets.Click += (_, _) => OpenTickets(_editingId);
+        _panePlan.Controls.Add(btnTickets);
+
+        _planEmpty = new Label
+        {
+            Bounds = new Rectangle(0, 0, 528, 336),
+            BackColor = Color.White,
+            ForeColor = Theme.Muted,
+            Font = Theme.Body,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Text = "Create the event first.\nThen plan its seats, prices and refunds here."
+        };
+        _panePlan.Controls.Add(_planEmpty);
+        _planEmpty.BringToFront();
+    }
+
+    /// <summary>One big number with a caption above and a small line below, on the navy summary card.</summary>
+    private static (Label Value, Label Sub) AddStat(Control card, int x, string caption)
+    {
+        card.Controls.Add(Theme.MakeLabel(caption, Theme.Small, Theme.Amber, x, 10));
+        var value = Theme.MakeLabel("-", Theme.Title, Color.White, x - 2, 30);
+        card.Controls.Add(value);
+        var sub = Theme.MakeLabel("", Theme.Small, Theme.OnNavy, x, 62);
+        card.Controls.Add(sub);
+        return (value, sub);
+    }
+
+    private void BuildHistoryPane()
+    {
+        Theme.StyleGrid(_historyGrid);
+        Theme.AddColumn(_historyGrid, "Changed", nameof(EventChange.ChangedAt), 22, "dd MMM, h:mm tt");
+        Theme.AddColumn(_historyGrid, "What changed", nameof(EventChange.Summary), 46);
+        Theme.AddColumn(_historyGrid, "Reason", nameof(EventChange.Reason), 32);
+        _historyGrid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        _historyGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
+        _historyGrid.SetBounds(0, 0, 528, 336);
+        _paneHistory.Controls.Add(_historyGrid);
+        _historyEmpty = CompanyFormKit.AttachEmptyState(_historyGrid);
+    }
+
+    private void BuildReschedule(RoundedPanel card)
+    {
+        _resched = new Panel { Bounds = new Rectangle(10, 10, 548, 442), BackColor = Color.White, Visible = false };
+        card.Controls.Add(_resched);
+
+        _resched.Controls.Add(Theme.MakeLabel("Reschedule event", Theme.Title, Theme.Navy, 10, 0));
+        CompanyFormKit.Banner(_resched,
+            $"Customers keep their tickets. For {PortalRules.RescheduleRefundDays} days after you reschedule, they can ask for a full refund.",
+            Theme.AmberSoft, Theme.AmberText, 10, 38, 528, 56);
+
+        _rDate = AddField(_resched, RescheduleFields.Date, "New date", CompanyFormKit.DatePicker(), 10, 102, 162);
+        _rStart = AddField(_resched, RescheduleFields.Start, "Starts",
+            new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, 193, 102, 162);
+        _rEnd = AddField(_resched, RescheduleFields.End, "Ends",
+            new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, 376, 102, 162);
+        CompanyFormKit.FillTimes(_rStart.Input);
+        CompanyFormKit.FillTimes(_rEnd.Input);
+        _rVenue = AddField(_resched, RescheduleFields.Venue, "Venue",
+            new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList }, 10, 174, 528);
+        _rReason = AddField(_resched, RescheduleFields.Reason, "Reason (customers will see this)",
+            new TextBox { Multiline = true, MaxLength = 200, ScrollBars = ScrollBars.Vertical }, 10, 246, 528, inputHeight: 44);
+
+        _lblCurrent = Theme.MakeLabel("", Theme.Small, Theme.Muted, 12, 350);
+        _resched.Controls.Add(_lblCurrent);
+
+        var confirm = Theme.MakeButton("Confirm reschedule", ButtonKind.Primary, 10, 380, 210, 44);
+        confirm.Click += (_, _) => ConfirmReschedule();
+        var back = Theme.MakeButton("Back", ButtonKind.Light, 228, 380, 110, 44);
+        back.Click += (_, _) => { CloseReschedule(); if (_current != null) Fill(_current); };
+        _resched.Controls.Add(confirm);
+        _resched.Controls.Add(back);
+    }
+
+    // =====================================================================================
+    //  keyboard hooks
+    // =====================================================================================
+    protected override void OnSaveRequested()
+    {
+        if (_resched.Visible) ConfirmReschedule();
+        else SaveEvent();
+    }
+
+    protected override void OnNewRequested()
+    {
+        if (!_resched.Visible) NewEvent();
+    }
+
+    protected override bool OnEscapePressed()
+    {
+        if (!_resched.Visible) return false;
+        CloseReschedule();
+        if (_current != null) Fill(_current);
+        return true;
+    }
+
+    // =====================================================================================
+    //  loading
+    // =====================================================================================
     private void LoadAll()
     {
-        try
+        if (!TryRun(() =>
         {
-            _company = _repo.GetCompany(_companyId);
-            if (_company != null && _company.Status != "Approved")
-            {
-                var (back, fore) = CompanyFormKit.CompanyStatusColors(_company.Status);
-                CompanyFormKit.Banner(this,
-                    $"Your company is {_company.Status}. You can look at events, but new events can only be created once an admin approves it.",
-                    back, fore, 560, 30, 592, 58);
-            }
+            _company = Repo.GetCompany(_companyId);
+            BindCombos();
+            _all = Repo.GetEvents(_companyId);
+        })) return;
 
-            _cboCategory.DataSource = _repo.GetCategories();
-            _cboCategory.DisplayMember = nameof(CategoryItem.CategoryName);
-            _cboCategory.ValueMember = nameof(CategoryItem.CategoryID);
-
-            _cboVenue.DataSource = _repo.GetVenues(_companyId);
-            _cboVenue.DisplayMember = nameof(VenueItem.VenueName);
-            _cboVenue.ValueMember = nameof(VenueItem.VenueID);
-
-            LoadEvents();
-            NewEvent();
-        }
-        catch (Exception ex)
+        if (_company is { CanCreateEvents: false })
         {
-            Theme.ShowError(this, ex.Message);
+            var (back, fore) = CompanyFormKit.CompanyStatusColors(_company.Status);
+            CompanyFormKit.Banner(this,
+                $"Your company is {_company.Status}. You can browse, but new events unlock once an admin approves it.",
+                back, fore, 330, 30, 440, 56);
         }
+
+        ApplyFilter();
+        NewEvent(force: true);
+    }
+
+    private void BindCombos()
+    {
+        var categories = new List<CategoryItem> { new() { CategoryID = 0, CategoryName = "Select a category" } };
+        categories.AddRange(Repo.GetCategories());
+        Bind(_fCategory.Input, categories, nameof(CategoryItem.CategoryName), nameof(CategoryItem.CategoryID));
+
+        var venues = Repo.GetVenues(_companyId);
+        _venueCount = venues.Count;
+        var choices = new List<VenueItem> { new() { VenueID = 0, VenueName = "Select a venue" } };
+        choices.AddRange(venues);
+        Bind(_fVenue.Input, choices, nameof(VenueItem.VenueName), nameof(VenueItem.VenueID));
+        // a separate list: two combo boxes on the same list would change selection together
+        Bind(_rVenue.Input, new List<VenueItem>(venues), nameof(VenueItem.VenueName), nameof(VenueItem.VenueID));
+    }
+
+    private static void Bind(ComboBox box, object source, string display, string value)
+    {
+        box.DisplayMember = display;
+        box.ValueMember = value;
+        box.DataSource = source;
     }
 
     private void LoadEvents()
     {
-        _all = _repo.GetEvents(_companyId);
+        if (!TryRun(() => _all = Repo.GetEvents(_companyId))) return;
         ApplyFilter();
     }
 
     private void ApplyFilter()
     {
-        string q = _txtSearch.Text.Trim();
+        string query = _txtSearch.Text.Trim();
         string? status = _cboFilter.SelectedIndex > 0 ? _cboFilter.SelectedItem as string : null;
+        var shown = _all.Where(e => (status == null || e.Status == status)
+                                    && (query.Length == 0
+                                        || e.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                                        || e.VenueName.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
 
-        var shown = _all.Where(e => (q.Length == 0 || e.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
-                                                    || e.VenueName.Contains(q, StringComparison.OrdinalIgnoreCase))
-                                    && (status == null || e.Status == status)).ToList();
+        _binding = true;
+        try
+        {
+            _grid.DataSource = shown;
+            _grid.ClearSelection();
+            foreach (DataGridViewRow row in _grid.Rows)
+            {
+                if (row.DataBoundItem is EventItem ev && ev.EventID == _editingId)
+                {
+                    row.Selected = true;
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            _binding = false;
+        }
 
-        _loading = true;
-        _grid.DataSource = shown;
-        _grid.ClearSelection();
-        foreach (DataGridViewRow row in _grid.Rows)
-            if (row.DataBoundItem is EventItem ev && ev.EventID == _editingId) { row.Selected = true; break; }
-        _loading = false;
-
-        _lblCount.Text = _all.Count == 0 ? "No events yet." : $"{shown.Count} of {_all.Count}";
+        _lblCount.Text = _all.Count == 0 ? "" : $"Showing {shown.Count} of {_all.Count}";
+        _lblEmpty.Visible = shown.Count == 0;
+        _lblEmpty.Text = _all.Count == 0
+            ? "No events yet.\nCreate your first one on the right."
+            : "No event matches your search.";
     }
 
     private void OnRowSelected()
     {
-        if (_loading || _grid.SelectedRows.Count == 0) return;
+        if (_binding || _grid.SelectedRows.Count == 0) return;
         if (_grid.SelectedRows[0].DataBoundItem is not EventItem ev) return;
+        if (ev.EventID == _editingId) return;
+
+        if (!ConfirmDiscard())
+        {
+            BeginInvoke(new Action(ApplyFilter));   // put the selection back (after this click finishes)
+            return;
+        }
+        if (_resched.Visible) CloseReschedule();
         Fill(ev);
     }
 
     private void Fill(EventItem ev)
     {
-        _editingId = ev.EventID;
-        bool cancelled = ev.Status == "Cancelled";
-        _lblMode.Text = cancelled ? "Cancelled event (read only)" : "Edit event";
+        Populate(() =>
+        {
+            _current = ev;
+            _editingId = ev.EventID;
+            _fTitle.Input.Text = ev.Title;
+            _fDesc.Input.Text = ev.Description ?? "";
+            _fCategory.Input.SelectedValue = ev.CategoryID;
+            _fVenue.Input.SelectedValue = ev.VenueID;
 
-        _txtTitle.Text = ev.Title;
-        _txtDesc.Text = ev.Description ?? "";
-        _cboCategory.SelectedValue = ev.CategoryID;
-        _cboVenue.SelectedValue = ev.VenueID;
-        _dtpStartDate.Value = ev.StartTime.Date;
-        _dtpStartTime.Value = ev.StartTime;
-        _dtpEndDate.Value = ev.EndTime.Date;
-        _dtpEndTime.Value = ev.EndTime;
-        _cboStatus.SelectedItem = ev.Status;
-        _lblSold.Text = $"{ev.TicketsSold:N0} tickets sold";
-
-        SetMode(isNew: false, cancelled);
+            _syncing = true;
+            _fDate.Input.Value = ev.StartTime.Date;
+            CompanyFormKit.SetTime(_fStart.Input, ev.StartTime.TimeOfDay);
+            CompanyFormKit.SetTime(_fEnd.Input, ev.EndTime.TimeOfDay);
+            _syncing = false;
+            _duration = ev.Duration;
+        });
+        ClearErrors();
+        UpdateEndHint();
+        ApplyMode();
     }
 
-    private void SetMode(bool isNew, bool cancelled)
+    /// <summary>Buttons, locking and tabs depend on whether the event is new, editable, finished or cancelled.</summary>
+    private void ApplyMode()
     {
-        foreach (var c in _editable) c.Enabled = !cancelled;
-        _cboStatus.Enabled = !isNew && !cancelled;          // a new event always starts as Upcoming
-        bool canCreate = _company?.Status == "Approved";
-        _btnSave.Enabled = !cancelled && (!isNew || canCreate);
-        _btnTickets.Enabled = !isNew;
-        _btnCancelEvent.Enabled = !isNew && !cancelled && _cboStatus.SelectedItem as string != "Completed";
+        bool isNew = _editingId == 0;
+        bool locked = _current is { IsEditable: false };
+        bool hasSales = _current is { TicketsSold: > 0 };
+        bool canCreate = _company?.CanCreateEvents == true;
+
+        foreach (var field in Inputs) field.Enabled = !locked;
+        _fDate.Enabled = _fStart.Enabled = _fEnd.Enabled = _fVenue.Enabled = !locked && !hasSales;
+        _fVenue.ShowHint(_venueCount == 0 ? "No venues yet. Add one in Venues first."
+                       : hasSales && !locked ? "Tickets sold: use Reschedule to move it."
+                       : null);
+
+        _btnSave.Text = isNew ? "Create event" : "Save changes";
+        _btnSave.Enabled = !locked && (!isNew || canCreate);
+        _btnReschedule.Visible = !isNew && _current!.CanReschedule;
+        string? next = _current == null ? null : PortalRules.NextStatus(_current.Status);
+        _btnAdvance.Visible = !isNew && next != null;
+        if (next != null) _btnAdvance.Text = next == "Active" ? "Start event" : "Complete";
+        _btnCancelEvent.Visible = !isNew && !locked;
+
+        _pill.Visible = !isNew && _current != null;
+        if (_current != null && !isNew) _pill.SetStatus(_current.Status, CompanyFormKit.EventStatusColors(_current.Status));
+
+        _tabs.SetEnabled(TabPlan, !isNew);
+        _tabs.SetEnabled(TabHistory, !isNew);
+        if (isNew && _tabs.SelectedIndex != TabDetails) _tabs.SelectedIndex = TabDetails;
+        ShowTab();
     }
 
-    // ---------- actions ----------
-    private void NewEvent()
+    // =====================================================================================
+    //  tabs
+    // =====================================================================================
+    private void ShowTab()
     {
-        _editingId = 0;
-        _lblMode.Text = "Create a new event";
-        _txtTitle.Clear();
-        _txtDesc.Clear();
-        _cboCategory.SelectedIndex = -1;
-        _cboVenue.SelectedIndex = -1;
-        var start = DateTime.Today.AddDays(1).AddHours(18);
-        _dtpStartDate.Value = start.Date;
-        _dtpStartTime.Value = start;
-        _dtpEndDate.Value = start.Date;
-        _dtpEndTime.Value = start.AddHours(3);
-        _cboStatus.SelectedItem = "Upcoming";
-        _lblSold.Text = "";
+        _paneDetails.Visible = _tabs.SelectedIndex == TabDetails;
+        _panePlan.Visible = _tabs.SelectedIndex == TabPlan;
+        _paneHistory.Visible = _tabs.SelectedIndex == TabHistory;
+        if (_panePlan.Visible) RefreshPlan();
+        if (_paneHistory.Visible) RefreshHistory();
+    }
+
+    private void RefreshPlan()
+    {
+        var ev = _current;
+        _planEmpty.Visible = ev == null;
+        if (ev == null) return;
+
+        List<TierItem> tiers = new();
+        int venueCapacity = 0, allocated = 0;
+        EventItem? clash = null;
+        if (!TryRun(() =>
+        {
+            tiers = Repo.GetTiers(ev.EventID);
+            (venueCapacity, allocated) = Repo.GetCapacityInfo(ev.EventID);
+            clash = Repo.FindClash(ev);
+        })) return;
+
+        decimal gross = tiers.Sum(t => t.Price * t.Capacity);
+        decimal commission = tiers.Sum(t => t.Commission * t.Capacity);
+        _statSeats.Text = $"{allocated:N0} / {venueCapacity:N0}";
+        _statSeatsSub.Text = "of " + ev.VenueName;
+        _statGross.Text = Theme.Pkr(gross);
+        _statNet.Text = Theme.Pkr(gross - commission);
+        _tierGrid.DataSource = tiers;
+
+        SetCheck(0, ev.StartTime > DateTime.Now, "Date is in the future");
+        SetCheck(1, tiers.Count > 0, "Ticket types added");
+        SetCheck(2, allocated > 0 && allocated <= venueCapacity, "Seats fit the venue");
+        SetCheck(3, clash == null, "No venue clash");
+    }
+
+    private void SetCheck(int index, bool ok, string text)
+    {
+        _checks[index].Text = "\u25CF " + text;
+        _checks[index].ForeColor = ok ? Theme.Green : Theme.Red;
+    }
+
+    private void RefreshHistory()
+    {
+        var ev = _current;
+        var changes = new List<EventChange>();
+        if (ev != null && !TryRun(() => changes = Repo.GetEventChanges(ev.EventID))) return;
+        _historyGrid.DataSource = changes;
+        _historyEmpty.Visible = changes.Count == 0;
+        _historyEmpty.Text = ev == null
+            ? "Create the event first."
+            : "No changes yet.\nWhen you reschedule this event, the change and your reason are recorded here.";
+    }
+
+    // =====================================================================================
+    //  time handling
+    // =====================================================================================
+    private void OnStartChanged()
+    {
+        if (_syncing) return;
+        _syncing = true;
+        try
+        {
+            var end = CompanyFormKit.GetTime(_fStart.Input) + _duration;
+            CompanyFormKit.SetTime(_fEnd.Input, new TimeSpan(end.Ticks % TimeSpan.TicksPerDay));
+        }
+        finally { _syncing = false; }
+        UpdateEndHint();
+    }
+
+    private void OnEndChanged()
+    {
+        if (_syncing) return;
+        var span = CompanyFormKit.GetTime(_fEnd.Input) - CompanyFormKit.GetTime(_fStart.Input);
+        if (span <= TimeSpan.Zero) span += TimeSpan.FromHours(24);
+        _duration = span;
+        UpdateEndHint();
+    }
+
+    private void UpdateEndHint()
+        => _fEnd.ShowHint(CompanyFormKit.GetTime(_fEnd.Input) <= CompanyFormKit.GetTime(_fStart.Input) ? "Ends the next day" : null);
+
+    // =====================================================================================
+    //  actions
+    // =====================================================================================
+    private void NewEvent(bool force = false)
+    {
+        if (!force && !ConfirmDiscard()) return;
+        if (_resched.Visible) CloseReschedule();
+
+        Populate(() =>
+        {
+            _current = null;
+            _editingId = 0;
+            _fTitle.Input.Clear();
+            _fDesc.Input.Clear();
+            _fCategory.Input.SelectedIndex = 0;
+            _fVenue.Input.SelectedIndex = 0;
+
+            _syncing = true;
+            _fDate.Input.Value = DateTime.Today.AddDays(1);
+            CompanyFormKit.SetTime(_fStart.Input, TimeSpan.FromHours(18));
+            CompanyFormKit.SetTime(_fEnd.Input, TimeSpan.FromHours(21));
+            _syncing = false;
+            _duration = TimeSpan.FromHours(3);
+        });
+        ClearErrors();
+        UpdateEndHint();
+        _tabs.SelectedIndex = TabDetails;
+        ApplyMode();
+        _binding = true;
         _grid.ClearSelection();
-        SetMode(isNew: true, cancelled: false);
-        _txtTitle.Focus();
+        _binding = false;
+        _fTitle.FocusInput();
+    }
+
+    private EventItem ReadForm()
+    {
+        var date = _fDate.Input.Value.Date;
+        var start = date + CompanyFormKit.GetTime(_fStart.Input);
+        var end = date + CompanyFormKit.GetTime(_fEnd.Input);
+        if (end <= start) end = end.AddDays(1);        // an event that ends after midnight
+
+        string description = _fDesc.Input.Text.Trim();
+        return new EventItem
+        {
+            EventID = _editingId,
+            VenueID = (_fVenue.Input.SelectedItem as VenueItem)?.VenueID ?? 0,
+            CategoryID = (_fCategory.Input.SelectedItem as CategoryItem)?.CategoryID ?? 0,
+            Title = _fTitle.Input.Text.Trim(),
+            Description = description.Length == 0 ? null : description,
+            StartTime = start,
+            EndTime = end,
+            Status = _current?.Status ?? "Upcoming"
+        };
     }
 
     private void SaveEvent()
     {
-        if (_editingId == 0 && _company?.Status != "Approved")
-        { Theme.ShowError(this, "Only an approved company can create events. Please wait for admin approval."); return; }
+        if (_current is { IsEditable: false }) return;
 
-        string title = _txtTitle.Text.Trim();
-        if (title.Length < 3)
-        { CompanyFormKit.Fail(this, _txtTitle, "Please enter an event title (at least 3 characters)."); return; }
-        if (_cboCategory.SelectedItem is not CategoryItem category)
-        { CompanyFormKit.Fail(this, _cboCategory, "Choose a category."); return; }
-        if (_cboVenue.SelectedItem is not VenueItem venue)
-        { CompanyFormKit.Fail(this, _cboVenue, "Choose a venue. If the list is empty, add a venue first from the Venues screen."); return; }
-
-        var start = _dtpStartDate.Value.Date + _dtpStartTime.Value.TimeOfDay;
-        var end = _dtpEndDate.Value.Date + _dtpEndTime.Value.TimeOfDay;
-        if (end <= start)
-        { CompanyFormKit.Fail(this, _dtpEndDate, "The event must end after it starts."); return; }
-        if (_editingId == 0 && start < DateTime.Now)
-        { CompanyFormKit.Fail(this, _dtpStartDate, "A new event must start in the future."); return; }
-
-        string status = _cboStatus.SelectedItem as string ?? "Upcoming";
-        if (status == "Cancelled")
-        { Theme.ShowError(this, "To cancel an event, use the Cancel button. It also arranges refunds for customers."); return; }
-
-        bool isNew = _editingId == 0;
-        try
+        var ev = ReadForm();
+        if (!ShowErrors(ev.Validate())) return;
+        if (ev.IsNew && _company?.CanCreateEvents != true)
         {
-            int id = _repo.SaveEvent(new EventItem
-            {
-                EventID = _editingId,
-                VenueID = venue.VenueID,
-                CategoryID = category.CategoryID,
-                Title = title,
-                Description = _txtDesc.Text.Trim().Length > 0 ? _txtDesc.Text.Trim() : null,
-                StartTime = start,
-                EndTime = end,
-                Status = status
-            }, _companyId);
-
-            _editingId = id;
-            _txtSearch.Clear();
-            _cboFilter.SelectedIndex = 0;
-            LoadEvents();
-
-            if (isNew)
-            {
-                if (Theme.Confirm(this, "Event created. Do you want to set up its ticket types (prices and seats) now?", "Next step"))
-                    OpenTickets(id);
-            }
-            else
-            {
-                Theme.ShowInfo(this, "Event updated.");
-            }
+            Toast("Your company must be approved first.", true);
+            return;
         }
-        catch (Exception ex)
-        {
-            Theme.ShowError(this, ex.Message);
-        }
+
+        EventItem? clash = null;
+        if (!TryRun(() => clash = Repo.FindClash(ev))) return;
+        if (clash != null && !Theme.Confirm(this,
+                $"'{clash.Title}' is already scheduled at {clash.VenueName} on {clash.StartTime:dd MMM}, " +
+                $"{clash.StartTime:h:mm tt} to {clash.EndTime:h:mm tt}.\n\nSave this event anyway?",
+                "Venue already booked"))
+            return;
+
+        bool wasNew = ev.IsNew;
+        int id = 0;
+        if (!TryRun(() => id = Repo.SaveEvent(ev, _companyId))) return;
+
+        ResetDirty();
+        ReloadAndRefill(id);
+        Toast(wasNew ? "Event created." : "Event updated.");
+
+        if (wasNew && Theme.Confirm(this, "Set up the ticket types (prices, seats and refunds) now?", "Next step"))
+            OpenTickets(id);
+    }
+
+    private void AdvanceStatus()
+    {
+        var ev = _current;
+        string? next = ev == null ? null : PortalRules.NextStatus(ev.Status);
+        if (ev == null || next == null) return;
+        if (!Theme.Confirm(this, $"Mark '{ev.Title}' as {next}? This cannot be undone.", "Change status")) return;
+
+        if (!TryRun(() => Repo.ChangeStatus(ev.EventID, next))) return;
+        ReloadAndRefill(ev.EventID);
+        Toast($"Event is now {next}.");
     }
 
     private void CancelEvent()
     {
-        if (_editingId == 0) return;
-        string warning = $"Cancel '{_txtTitle.Text}'?\n\nEvery active ticket will be cancelled and a refund request will be created for each customer. " +
-                         "A cancelled event cannot be changed again.";
-        if (!Theme.Confirm(this, warning, "Cancel event")) return;
+        var ev = _current;
+        if (ev == null) return;
+        string sold = ev.TicketsSold == 0
+            ? "No tickets are sold yet."
+            : $"{ev.TicketsSold:N0} sold tickets will be cancelled and a full refund request created for each customer.";
+        if (!Theme.Confirm(this, $"Cancel '{ev.Title}'?\n\n{sold}\nA cancelled event cannot be changed again.", "Cancel event")) return;
 
-        try
-        {
-            _repo.CancelEvent(_editingId);
-            LoadEvents();
-            var ev = _all.FirstOrDefault(e => e.EventID == _editingId);
-            if (ev != null) Fill(ev);
-            Theme.ShowInfo(this, "The event is cancelled. Refund requests were created for booked tickets.");
-        }
-        catch (Exception ex)
-        {
-            Theme.ShowError(this, ex.Message);
-        }
+        if (!TryRun(() => Repo.CancelEvent(ev.EventID))) return;
+        ReloadAndRefill(ev.EventID);
+        Toast("Event cancelled. Refunds created.");
     }
 
     private void OpenTickets(int eventId)
     {
         if (eventId == 0) return;
-        using var form = new TicketTypeForm(_companyId, eventId);
-        form.ShowDialog(this);
+        using (var form = new TicketTypeForm(_companyId, eventId, Repo))
+        {
+            form.ShowDialog(this);
+        }
+        ReloadAndRefill(eventId);
+    }
+
+    /// <summary>Reloads the list from storage and shows the given event in the form again.</summary>
+    private void ReloadAndRefill(int eventId)
+    {
+        _editingId = eventId;
+        _txtSearch.Clear();
+        _cboFilter.SelectedIndex = 0;
         LoadEvents();
+        var ev = _all.FirstOrDefault(e => e.EventID == eventId);
+        if (ev != null) Fill(ev);
+    }
+
+    // =====================================================================================
+    //  reschedule
+    // =====================================================================================
+    private void OpenReschedule()
+    {
+        var ev = _current;
+        if (ev == null || !ev.CanReschedule) return;
+        if (!ConfirmDiscard()) return;
+
+        Populate(() =>
+        {
+            _rDate.Input.Value = ev.StartTime.Date > DateTime.Today ? ev.StartTime.Date : DateTime.Today.AddDays(1);
+            CompanyFormKit.SetTime(_rStart.Input, ev.StartTime.TimeOfDay);
+            CompanyFormKit.SetTime(_rEnd.Input, ev.EndTime.TimeOfDay);
+            _rVenue.Input.SelectedValue = ev.VenueID;
+            _rReason.Input.Clear();
+        });
+        ClearErrors();
+        _lblCurrent.Text = $"Now: {ev.StartTime:ddd dd MMM, h:mm tt} to {ev.EndTime:h:mm tt} at {ev.VenueName}";
+        _main.Visible = false;
+        _resched.Visible = true;
+        _rDate.FocusInput();
+    }
+
+    private void CloseReschedule()
+    {
+        _resched.Visible = false;
+        _main.Visible = true;
+        ClearErrors();
+    }
+
+    private void ConfirmReschedule()
+    {
+        var ev = _current;
+        if (ev == null) return;
+
+        var date = _rDate.Input.Value.Date;
+        var start = date + CompanyFormKit.GetTime(_rStart.Input);
+        var end = date + CompanyFormKit.GetTime(_rEnd.Input);
+        if (end <= start) end = end.AddDays(1);
+        int venueId = (_rVenue.Input.SelectedItem as VenueItem)?.VenueID ?? ev.VenueID;
+        string reason = _rReason.Input.Text.Trim();
+
+        var errors = new List<FieldError>();
+        if (start <= DateTime.Now) errors.Add(new FieldError(RescheduleFields.Date, "The new start must be in the future."));
+        else if (start == ev.StartTime && end == ev.EndTime && venueId == ev.VenueID)
+            errors.Add(new FieldError(RescheduleFields.Date, "Nothing has changed yet."));
+        if (reason.Length < 5) errors.Add(new FieldError(RescheduleFields.Reason, "Tell customers why (at least 5 characters)."));
+        if (!ShowErrors(errors)) return;
+
+        var probe = new EventItem { EventID = ev.EventID, VenueID = venueId, StartTime = start, EndTime = end };
+        EventItem? clash = null;
+        if (!TryRun(() => clash = Repo.FindClash(probe))) return;
+        if (clash != null && !Theme.Confirm(this,
+                $"'{clash.Title}' is already scheduled at {clash.VenueName} at that time.\n\nReschedule anyway?",
+                "Venue already booked"))
+            return;
+
+        string holders = ev.TicketsSold == 0
+            ? "No tickets are sold yet."
+            : $"{ev.TicketsSold:N0} ticket holders keep their tickets and can claim a full refund for {PortalRules.RescheduleRefundDays} days.";
+        if (!Theme.Confirm(this,
+                $"Move '{ev.Title}' to {start:ddd dd MMM, h:mm tt}?\n\n{holders}", "Reschedule event")) return;
+
+        if (!TryRun(() => Repo.RescheduleEvent(ev.EventID, _companyId, start, end, venueId, reason))) return;
+
+        ResetDirty();
+        CloseReschedule();
+        ReloadAndRefill(ev.EventID);
+        _tabs.SelectedIndex = TabHistory;
+        Toast("Event rescheduled and recorded.");
     }
 }
