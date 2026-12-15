@@ -23,7 +23,7 @@ static class Program
         //   dotnet run -- sara          -> Sara Ahmed (Customer)
         //   dotnet run -- manager1      -> Bilal Manager (Lahore Sports Events)
         //   dotnet run -- manager2      -> Nida Manager (Heritage Arts Productions)
-        var (userId, fullName, role) = args.FirstOrDefault()?.ToLowerInvariant() switch
+        /*var (userId, fullName, role) = args.FirstOrDefault()?.ToLowerInvariant() switch
         {
             "sara"     => (8, "Sara Ahmed", "Customer"),
             "manager1" => (2, "Bilal Manager", "Company Manager"),
@@ -31,6 +31,7 @@ static class Program
             _          => (7, "Ali Raza", "Customer")
         };
 
-        Application.Run(new SmartETicketing.Forms.MainMenuForm(userId, fullName, role));
+        Application.Run(new SmartETicketing.Forms.MainMenuForm(userId, fullName, role));*/
+        Application.Run(new LoginForm());
     }
 }
