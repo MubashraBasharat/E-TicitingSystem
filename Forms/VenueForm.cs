@@ -31,7 +31,7 @@ public class VenueForm : CompanyScreenForm
     private bool _binding;
 
     public VenueForm(int companyId, ICompanyPortalRepository? repo = null)
-        : base("Venues", "Home  /  Company  /  Venues", "Your venues", new Size(1060, 580), repo)
+        : base("Venues", "Home  /  Company  /  Venues", "Your venues", new Size(1060, 580), repo ?? CompanyPortal.Repository(companyId))
     {
         _companyId = companyId;
 

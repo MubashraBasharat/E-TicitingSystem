@@ -71,7 +71,7 @@ public class EventForm : CompanyScreenForm
     private TimeSpan _duration = TimeSpan.FromHours(3);
 
     public EventForm(int companyId, ICompanyPortalRepository? repo = null)
-        : base("Events", "Home  /  Company  /  Events", "Your events", new Size(1200, 600), repo)
+        : base("Events", "Home  /  Company  /  Events", "Your events", new Size(1200, 600), repo ?? CompanyPortal.Repository(companyId))
     {
         _companyId = companyId;
         BuildUi();

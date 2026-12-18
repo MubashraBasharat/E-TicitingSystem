@@ -49,7 +49,7 @@ public class TicketTypeForm : CompanyScreenForm
     private bool _binding;
 
     public TicketTypeForm(int companyId, int? eventId = null, ICompanyPortalRepository? repo = null)
-        : base("Ticket types", "Home  /  Company  /  Ticket types", "Ticket types", new Size(1060, 580), repo)
+        : base("Ticket types", "Home  /  Company  /  Ticket types", "Ticket types", new Size(1060, 580), repo ?? CompanyPortal.Repository(companyId))
     {
         _companyId = companyId;
         _startEventId = eventId;

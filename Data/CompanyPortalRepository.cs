@@ -15,6 +15,8 @@ public class CompanyPortalRepository : ICompanyPortalRepository
     {
         new() { CompanyID = 1, CompanyName = "Demo Events Co", RegistrationNo = "REG-0001",
                 Email = "info@demoevents.pk", Phone = "0300-1234567", Status = "Approved",
+                CompanyType = "Concerts & Live Events", City = "Lahore", Website = "www.demoevents.pk",
+                Description = "Live music and family events across Lahore.", ContactPerson = "Bilal Ahmed", ContactPhone = "0300-1234567",
                 CreatedAt = DateTime.Now.AddDays(-30) }
     };
 
@@ -69,9 +71,14 @@ public class CompanyPortalRepository : ICompanyPortalRepository
     // ---------- company ----------
     public CompanyRecord? GetCompany(int companyId) => Companies.FirstOrDefault(c => c.CompanyID == companyId);
 
-    public int RegisterCompany(CompanyRecord company)
+    private static readonly HashSet<string> ManagerEmails = new(StringComparer.OrdinalIgnoreCase) { "manager@demoevents.pk" };
+
+    public int RegisterCompany(CompanyRecord company, ManagerAccount manager)
     {
         EnsureValid(company);
+        EnsureValid(manager);
+        if (!ManagerEmails.Add(manager.Email.Trim()))
+            throw new BusinessRuleException("This e-mail is already registered.", ManagerFields.Email);
         if (Companies.Any(x => x.RegistrationNo.Equals(company.RegistrationNo.Trim(), StringComparison.OrdinalIgnoreCase)))
             throw new BusinessRuleException("A company with this registration number already exists.", nameof(CompanyRecord.RegistrationNo));
 
@@ -87,8 +94,17 @@ public class CompanyPortalRepository : ICompanyPortalRepository
         EnsureValid(company);
         var row = GetCompany(company.CompanyID) ?? throw new BusinessRuleException("Company not found.");
         row.CompanyName = company.CompanyName.Trim();
+        row.CompanyType = company.CompanyType;
+        row.City = company.City.Trim();
+        row.Address = company.Address;
         row.Email = company.Email;
         row.Phone = company.Phone;
+        row.Website = company.Website;
+        row.Description = company.Description;
+        row.TaxNumber = company.TaxNumber;
+        row.ContactPerson = company.ContactPerson.Trim();
+        row.ContactPhone = company.ContactPhone.Trim();
+        if (row.Status == "Rejected") { row.Status = "Pending"; row.ReviewNote = null; }   // editing a rejected company sends it for review again
     }
 
     public CompanyStats GetStats(int companyId)

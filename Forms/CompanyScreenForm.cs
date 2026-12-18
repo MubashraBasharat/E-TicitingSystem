@@ -24,14 +24,14 @@ public abstract class CompanyScreenForm : Form
     protected bool IsDirty { get; private set; }
 
     protected CompanyScreenForm(string windowTitle, string breadcrumb, string heading, Size clientSize,
-                                ICompanyPortalRepository? repo)
+                                ICompanyPortalRepository repo)
     {
         // IMPORTANT: layout must be suspended BEFORE the theme is applied (MainMenuForm and BookingForm do the same).
         // Otherwise the form is DPI-scaled while it is still empty, the controls added later are never scaled,
         // and on a 125% / 150% screen the fonts grow but the layout does not.
         // The derived form calls ResumeLayout(false) once, at the end of its constructor. It must NOT call SuspendLayout itself.
         SuspendLayout();
-        Repo = repo ?? new CompanyPortalRepository();
+        Repo = repo;
         Theme.ApplyForm(this, windowTitle, clientSize);
         KeyPreview = true;
         Theme.AddHeader(this, breadcrumb, heading);
