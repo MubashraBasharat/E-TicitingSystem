@@ -24,12 +24,24 @@ public static class RescheduleFields
     public const string Reason = "RescheduleReason";
 }
 
+/// <summary>Field keys of the manager login part of the company registration.</summary>
+public static class ManagerFields
+{
+    public const string Name = "ManagerName";
+    public const string Email = "ManagerEmail";
+    public const string Phone = "ManagerPhone";
+    public const string Password = "Password";
+    public const string Confirm = "ConfirmPassword";
+}
+
 /// <summary>Constants and small rules shared by the models, the repository and the forms.</summary>
 public static class PortalRules
 {
     public static readonly string[] VenueTypes = { "Stadium", "Concert Hall", "Museum", "Park", "Cinema" };
     public static readonly string[] TierNames = { "VIP", "Standard", "General" };           // premium first
     public static readonly string[] EventStatuses = { "Upcoming", "Active", "Rescheduled", "Completed", "Cancelled" };
+    public static readonly string[] CompanyTypes =
+        { "Sports & Stadiums", "Concerts & Live Events", "Museums & Exhibitions", "Parks & Family", "Cinema", "Other" };
 
     public const int MaxVenueCapacity = 1_000_000;
     public const decimal MaxPrice = 10_000_000m;
@@ -41,6 +53,8 @@ public static class PortalRules
     public static readonly Regex RegistrationPattern = new(@"^[A-Za-z0-9\-/]{3,30}$", RegexOptions.Compiled);
     public static readonly Regex EmailPattern = new(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.Compiled);
     public static readonly Regex PhonePattern = new(@"^[0-9+\-\s()]{7,20}$", RegexOptions.Compiled);
+    public static readonly Regex WebsitePattern = new(@"^(https?://)?[A-Za-z0-9][A-Za-z0-9.\-]*\.[A-Za-z]{2,}(/\S*)?$", RegexOptions.Compiled);
+    public static readonly Regex TaxPattern = new(@"^[A-Za-z0-9\-]{5,20}$", RegexOptions.Compiled);
 
     /// <summary>0 = VIP (most premium), 1 = Standard, 2 = General.</summary>
     public static int TierRank(string tier) => Array.IndexOf(TierNames, tier);
@@ -90,18 +104,51 @@ public abstract class PortalEntity : IValidatable
     }
 }
 
+/// <summary>
+/// A company. Public fields (type, city, about, phone, e-mail, website, address) are what customers see.
+/// Admin fields (registration no., tax no., contact person) and the review result are for the platform admin.
+/// </summary>
 public class CompanyRecord : PortalEntity
 {
     public int CompanyID { get; set; }
     public string CompanyName { get; set; } = "";
     public string RegistrationNo { get; set; } = "";
-    public string? Email { get; set; }
+    public string CompanyType { get; set; } = "Other";
+    public string City { get; set; } = "";
+    public string? Address { get; set; }
     public string? Phone { get; set; }
+    public string? Email { get; set; }
+    public string? Website { get; set; }
+    public string? Description { get; set; }
+
+    // for the admin's review (never shown to customers)
+    public string? TaxNumber { get; set; }
+    public string ContactPerson { get; set; } = "";
+    public string ContactPhone { get; set; } = "";
+
     public string Status { get; set; } = "Pending";      // Pending / Approved / Rejected / Suspended
     public DateTime CreatedAt { get; set; }
+    public DateTime? ReviewedAt { get; set; }
+    public string? ReviewNote { get; set; }               // the admin's reason when rejected or suspended
 
     public override int Id => CompanyID;
     public bool CanCreateEvents => Status == "Approved";
+
+    /// <summary>How complete the profile is, 0 to 100. A complete profile helps customers trust the company.</summary>
+    public int ProfileCompleteness
+    {
+        get
+        {
+            bool[] filled =
+            {
+                CompanyType != "Other", City.Trim().Length > 0, !string.IsNullOrWhiteSpace(Description),
+                !string.IsNullOrWhiteSpace(Address), !string.IsNullOrWhiteSpace(Phone), !string.IsNullOrWhiteSpace(Email),
+                !string.IsNullOrWhiteSpace(Website), !string.IsNullOrWhiteSpace(TaxNumber),
+                ContactPerson.Trim().Length > 0, ContactPhone.Trim().Length > 0
+            };
+            return filled.Count(f => f) * 100 / filled.Length;
+        }
+    }
 
     public override List<FieldError> Validate()
     {
@@ -110,12 +157,50 @@ public class CompanyRecord : PortalEntity
               "Enter the company name (2 to 100 characters).");
         Check(errors, PortalRules.RegistrationPattern.IsMatch(RegistrationNo.Trim()), nameof(RegistrationNo),
               "Use 3 to 30 letters, numbers or dashes.");
+        Check(errors, PortalRules.CompanyTypes.Contains(CompanyType), nameof(CompanyType), "Choose what kind of company you are.");
+        Check(errors, City.Trim().Length is >= 2 and <= 50, nameof(City), "Enter the city (2 to 50 characters).");
+        Check(errors, (Address?.Trim().Length ?? 0) <= 200, nameof(Address), "Keep the address under 200 characters.");
+        Check(errors, (Description?.Trim().Length ?? 0) <= PortalRules.MaxDescription, nameof(Description),
+              $"Keep the description under {PortalRules.MaxDescription} characters.");
+        Check(errors, ContactPerson.Trim().Length is >= 2 and <= 100, nameof(ContactPerson),
+              "Enter the name of a person the admin can contact.");
+        Check(errors, PortalRules.PhonePattern.IsMatch(ContactPhone.Trim()), nameof(ContactPhone),
+              "Enter a phone number with 7 to 20 digits.");
         if (!string.IsNullOrWhiteSpace(Email))
             Check(errors, Email.Trim().Length <= 100 && PortalRules.EmailPattern.IsMatch(Email.Trim()), nameof(Email),
                   "That email does not look right. Example: name@company.pk");
         if (!string.IsNullOrWhiteSpace(Phone))
             Check(errors, PortalRules.PhonePattern.IsMatch(Phone.Trim()), nameof(Phone),
                   "Enter 7 to 20 digits. Spaces, + and - are fine.");
+        if (!string.IsNullOrWhiteSpace(Website))
+            Check(errors, Website.Trim().Length <= 150 && PortalRules.WebsitePattern.IsMatch(Website.Trim()), nameof(Website),
+                  "Enter a web address like www.company.pk");
+        if (!string.IsNullOrWhiteSpace(TaxNumber))
+            Check(errors, PortalRules.TaxPattern.IsMatch(TaxNumber.Trim()), nameof(TaxNumber),
+                  "Use 5 to 20 letters, numbers or dashes.");
+        return errors;
+    }
+}
+
+/// <summary>The login of the person who registers the company (becomes its Company Manager).</summary>
+public class ManagerAccount : IValidatable
+{
+    public string FullName { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string? Phone { get; set; }
+    public string Password { get; set; } = "";
+
+    public List<FieldError> Validate()
+    {
+        var errors = new List<FieldError>();
+        if (FullName.Trim().Length is < 2 or > 100)
+            errors.Add(new FieldError(ManagerFields.Name, "Enter your full name."));
+        if (Email.Trim().Length > 100 || !PortalRules.EmailPattern.IsMatch(Email.Trim()))
+            errors.Add(new FieldError(ManagerFields.Email, "Enter a valid e-mail address. You will sign in with it."));
+        if (!string.IsNullOrWhiteSpace(Phone) && !PortalRules.PhonePattern.IsMatch(Phone.Trim()))
+            errors.Add(new FieldError(ManagerFields.Phone, "Enter 7 to 20 digits."));
+        if (Password.Length is < 8 or > 64 || !Password.Any(char.IsLetter) || !Password.Any(char.IsDigit))
+            errors.Add(new FieldError(ManagerFields.Password, "Use 8 to 64 characters with at least one letter and one number."));
         return errors;
     }
 }

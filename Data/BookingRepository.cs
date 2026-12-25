@@ -19,7 +19,7 @@ JOIN Venues v       ON v.VenueID    = e.VenueID
 JOIN Companies c    ON c.CompanyID  = v.CompanyID
 JOIN Categories cat ON cat.CategoryID = e.CategoryID
 LEFT JOIN TicketTypes tt ON tt.EventID = e.EventID
-WHERE e.Status IN ('Upcoming', 'Active')
+WHERE e.Status IN ('Upcoming', 'Rescheduled', 'Active')
   AND c.Status = 'Approved'
   AND e.EndTime > GETDATE()
   AND (@Text IS NULL OR e.Title LIKE '%' + @Text + '%' OR c.CompanyName LIKE '%' + @Text + '%')

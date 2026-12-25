@@ -1,4 +1,8 @@
-
+/* ===================================================================
+   00_Setup.sql          Owner: Mubashra
+   Creates the database and removes old objects so every script in this
+   folder can be re-run safely.
+   =================================================================== */
 IF DB_ID('SmartTicketingDB') IS NULL
     CREATE DATABASE SmartTicketingDB;
 GO
@@ -411,7 +415,7 @@ BEGIN
         BEGIN
             -- random, unguessable code: TKT- + 24 hex characters
             INSERT INTO Tickets (BookingID, TicketCode)
-            VALUES (@BookingID, 'TKT-' + CONVERT(VARCHAR(24), CRYPT_GEN_RANDOM(12), 2));
+            VALUES (@BookingID, 'TKT-' + CONVERT(VARCHAR(24), CRYPT_GEN_BYTES(12), 2));
             SET @i += 1;
         END
 

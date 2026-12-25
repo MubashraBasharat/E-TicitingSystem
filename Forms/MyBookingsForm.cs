@@ -21,6 +21,7 @@ public class MyBookingsForm : Form
     private readonly DataGridView _gridTickets = new();
     private readonly DataGridView _gridRefunds = new();
     private RoundedButton _btnCancel = null!;
+    private RoundedButton _btnQr = null!;
 
     public MyBookingsForm(int customerId)
     {
@@ -87,8 +88,12 @@ public class MyBookingsForm : Form
         _btnCancel.Enabled = false;
         _btnCancel.Click += (_, _) => CancelSelectedTicket();
         Controls.Add(_btnCancel);
-        Controls.Add(Theme.MakeLabel("Refund: 100% if 72 hours or more are left, 50% from 24 to 72 hours. No cancellation in the last 24 hours.",
-            Theme.Small, Theme.Muted, 264, 631));
+        _btnQr = Theme.MakeButton("Show QR code", ButtonKind.Dark, 264, 618, 200, 44);
+        _btnQr.Enabled = false;
+        _btnQr.Click += (_, _) => ShowQr();
+        Controls.Add(_btnQr);
+        Controls.Add(Theme.MakeLabel("Refund: 100% (72h or more), 50% (24 to 72h).",
+            Theme.Small, Theme.Muted, 484, 631));
 
         // events that were moved to a new time
         var btnMoved = Theme.MakeButton("Rescheduled events", ButtonKind.Dark, 812, 618, 220, 44);
@@ -145,7 +150,20 @@ public class MyBookingsForm : Form
     }
 
     private void UpdateCancelButton()
-        => _btnCancel.Enabled = _gridTickets.CurrentRow?.DataBoundItem is IssuedTicket { Status: "Active" };
+    {
+        bool active = _gridTickets.CurrentRow?.DataBoundItem is IssuedTicket { Status: "Active" };
+        _btnCancel.Enabled = active;
+        _btnQr.Enabled = active;
+    }
+
+    /// <summary>Module 6: shows the QR image of the selected ticket.</summary>
+    private void ShowQr()
+    {
+        if (_gridTickets.CurrentRow?.DataBoundItem is not IssuedTicket ticket) return;
+        string title = (_gridBookings.CurrentRow?.DataBoundItem as Booking)?.EventTitle ?? "Your ticket";
+        using var form = new TicketQrForm(ticket.TicketCode, title);
+        form.ShowDialog(this);
+    }
 
     private void CancelSelectedTicket()
     {

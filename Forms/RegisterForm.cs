@@ -30,7 +30,7 @@ public class RegisterForm : Form
         _btnCustomer = AppTheme.MakeButton("Customer", AppTheme.Navy, Color.White, AppTheme.Cream, 40, 90, 186, 40);
         _btnPlanner = AppTheme.MakeButton("Event Planner", Color.White, AppTheme.Muted, AppTheme.Cream, 234, 90, 186, 40);
         _btnCustomer.Click += (s, e) => SetPlanner(false);
-        _btnPlanner.Click += (s, e) => SetPlanner(true);
+        _btnPlanner.Click += (s, e) => { using var f = new SmartETicketing.Forms.CompanyRegisterForm(); f.ShowDialog(this); };
         Controls.Add(_btnCustomer);
         Controls.Add(_btnPlanner);
 

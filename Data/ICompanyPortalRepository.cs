@@ -25,13 +25,17 @@ public interface ICompanyPortalRepository
 {
     // company
     CompanyRecord? GetCompany(int companyId);
-    int RegisterCompany(CompanyRecord company);
+    /// <summary>Creates the company as Pending together with its manager login, in one step (usp_RegisterCompany).</summary>
+    int RegisterCompany(CompanyRecord company, ManagerAccount manager);
     void UpdateCompany(CompanyRecord company);
     CompanyStats GetStats(int companyId);
 
     // lookups
     List<CategoryItem> GetCategories();
     List<CommissionRate> GetCommissionRates();
+
+    /// <summary>Platform commission (percent) for events of one category (table CommissionRates, 10 to 20 percent).</summary>
+    decimal CommissionForCategory(int categoryId) => GetCommissionRates().FirstOrDefault()?.CommissionPercent ?? 0m;
 
     // venues
     List<VenueItem> GetVenues(int companyId);

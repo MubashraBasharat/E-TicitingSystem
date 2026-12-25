@@ -6,5 +6,7 @@ namespace SmartETicketing;
 public class Customer : User
 {
     public override string RoleName => "Customer";
-    public override Form CreateHomeForm() => new BookingHistoryForm();
+
+    // Home screen with "Browse events" and "My bookings" (booking, cancel, refund, QR, rescheduled events)
+    public override Form CreateHomeForm() => new SmartETicketing.Forms.MainMenuForm(UserID, FullName, RoleName);
 }

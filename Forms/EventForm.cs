@@ -71,7 +71,7 @@ public class EventForm : CompanyScreenForm
     private TimeSpan _duration = TimeSpan.FromHours(3);
 
     public EventForm(int companyId, ICompanyPortalRepository? repo = null)
-        : base("Events", "Home  /  Company  /  Events", "Your events", new Size(1200, 600), repo)
+        : base("Events", "Home  /  Company  /  Events", "Your events", new Size(1200, 600), repo ?? CompanyPortal.Repository(companyId))
     {
         _companyId = companyId;
         BuildUi();
@@ -135,7 +135,7 @@ public class EventForm : CompanyScreenForm
         card.Controls.Add(_main);
 
         _tabs = new SegmentedTabs { Bounds = new Rectangle(10, 4, 372, 38) };
-        _tabs.SetItems("Details", "Plan & money", "History");
+        _tabs.SetItems("Details", "Plan and money", "History");
         _tabs.SelectedIndexChanged += (_, _) => ShowTab();
         _main.Controls.Add(_tabs);
 
@@ -275,7 +275,7 @@ public class EventForm : CompanyScreenForm
 
         _resched.Controls.Add(Theme.MakeLabel("Reschedule event", Theme.Title, Theme.Navy, 10, 0));
         CompanyFormKit.Banner(_resched,
-            $"Customers keep their tickets. For {PortalRules.RescheduleRefundDays} days after you reschedule, they can ask for a full refund.",
+            $"Customers keep their tickets. For 48 hours after you reschedule, they can ask for a full refund.",
             Theme.AmberSoft, Theme.AmberText, 10, 38, 528, 56);
 
         _rDate = AddField(_resched, RescheduleFields.Date, "New date", CompanyFormKit.DatePicker(), 10, 102, 162);
@@ -351,6 +351,9 @@ public class EventForm : CompanyScreenForm
     {
         var categories = new List<CategoryItem> { new() { CategoryID = 0, CategoryName = "Select a category" } };
         categories.AddRange(Repo.GetCategories());
+        if (categories.Count == 1)
+            MessageBox.Show("No event categories were found in the database.\nRun SSMS_only/15_Fix_Categories.sql once, then reopen this screen.",
+                            "Categories", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         Bind(_fCategory.Input, categories, nameof(CategoryItem.CategoryName), nameof(CategoryItem.CategoryID));
 
         var venues = Repo.GetVenues(_companyId);
@@ -364,6 +367,12 @@ public class EventForm : CompanyScreenForm
 
     private static void Bind(ComboBox box, object source, string display, string value)
     {
+        // make sure the drop-down list always opens, with enough rows, on every screen size / DPI
+        box.DropDownStyle = ComboBoxStyle.DropDownList;
+        box.FlatStyle = FlatStyle.Standard;
+        box.IntegralHeight = false;
+        box.MaxDropDownItems = 8;
+        box.DropDownHeight = 240;
         box.DisplayMember = display;
         box.ValueMember = value;
         box.DataSource = source;
@@ -761,7 +770,7 @@ public class EventForm : CompanyScreenForm
 
         string holders = ev.TicketsSold == 0
             ? "No tickets are sold yet."
-            : $"{ev.TicketsSold:N0} ticket holders keep their tickets and can claim a full refund for {PortalRules.RescheduleRefundDays} days.";
+            : $"{ev.TicketsSold:N0} ticket holders keep their tickets and can claim a full refund for 48 hours.";
         if (!Theme.Confirm(this,
                 $"Move '{ev.Title}' to {start:ddd dd MMM, h:mm tt}?\n\n{holders}", "Reschedule event")) return;
 

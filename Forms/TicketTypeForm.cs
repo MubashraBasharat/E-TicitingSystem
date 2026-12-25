@@ -49,7 +49,7 @@ public class TicketTypeForm : CompanyScreenForm
     private bool _binding;
 
     public TicketTypeForm(int companyId, int? eventId = null, ICompanyPortalRepository? repo = null)
-        : base("Ticket types", "Home  /  Company  /  Ticket types", "Ticket types", new Size(1060, 580), repo)
+        : base("Ticket types", "Home  /  Company  /  Ticket types", "Ticket types", new Size(1060, 580), repo ?? CompanyPortal.Repository(companyId))
     {
         _companyId = companyId;
         _startEventId = eventId;
@@ -150,6 +150,9 @@ public class TicketTypeForm : CompanyScreenForm
             new NumberBox { Minimum = 0, Maximum = 100, PlaceholderText = "%" }, 254, 112, 110);
         _fDays.ShowHint("days before event");
         _fLate.ShowHint("% of the price");
+        // The refund rule is the same for every event (platform cancellation policy), so these two inputs are hidden.
+        _fDays.Visible = false;
+        _fLate.Visible = false;
 
         // the refund rule in plain words
         var policy = CompanyFormKit.Banner(form, "", Theme.AmberSoft, Theme.AmberText, 20, 192, 344, 62);
@@ -434,13 +437,14 @@ public class TicketTypeForm : CompanyScreenForm
         string tier = SelectedTier();
 
         // refund rule
-        string policy = PortalRules.RefundPolicyText(days, late);
-        if (price > 0 && days > 0 && late is > 0 and < 100)
-            policy += $" Example: a {Theme.Pkr(price)} ticket returns {Theme.Pkr(price * late / 100m)} after that.";
+        string policy = "Platform refund policy: full refund 72 hours or more before the event, 50% from 72 to 24 hours before, no cancellation in the last 24 hours.";
+        if (price > 0)
+            policy += $" Example: a {Theme.Pkr(price)} ticket returns {Theme.Pkr(price / 2m)} in the 50% window.";
         _lblPolicy.Text = policy;
 
         // commission
-        decimal percent = tier.Length > 0 && _rates.TryGetValue(tier, out var rate) ? rate : 0m;
+        decimal percent = _event != null ? Repo.CommissionForCategory(_event.CategoryID)
+                        : tier.Length > 0 && _rates.TryGetValue(tier, out var rate) ? rate : 0m;
         if (tier.Length == 0 || price <= 0)
         {
             _lblCommission.Text = "Choose a type and a price to see what you receive.";

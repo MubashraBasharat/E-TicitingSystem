@@ -80,7 +80,14 @@ public class OtpVerifyForm : Form
     /// <summary>Creates a code and e-mails it. Without SMTP settings it runs in DEMO mode and shows the code on screen.</summary>
     private bool SendCode()
     {
-        string code = OtpService.Issue(_email);
+        string code;
+        try { code = OtpService.Issue(_email); }
+        catch (Exception ex)
+        {
+            MessageBox.Show("The code could not be saved in the database.\n\n" + ex.Message,
+                            "Database error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
         _expires = DateTime.Now + OtpService.Lifetime;
         string body = $"Your Smart E-Ticketing verification code is: {code}\n\n" +
                       "It is valid for 5 minutes. If you did not ask for this code, ignore this e-mail.";
@@ -120,7 +127,11 @@ public class OtpVerifyForm : Form
         string code = _code.Input.Text.Trim();
         if (code.Length != 6 || !code.All(char.IsDigit)) { _lblError.Text = "Please enter the 6-digit code."; return; }
 
-        switch (OtpService.Verify(_email, code))
+        OtpResult result;
+        try { result = OtpService.Verify(_email, code); }
+        catch (Exception ex) { _lblError.Text = "Database error: " + ex.Message; return; }
+
+        switch (result)
         {
             case OtpResult.Ok:
                 DialogResult = DialogResult.OK;

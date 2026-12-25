@@ -79,7 +79,7 @@ BEGIN
         BEGIN
             -- random, unguessable code: TKT- + 24 hex characters
             INSERT INTO Tickets (BookingID, TicketCode)
-            VALUES (@BookingID, 'TKT-' + CONVERT(VARCHAR(24), CRYPT_GEN_RANDOM(12), 2));
+            VALUES (@BookingID, 'TKT-' + CONVERT(VARCHAR(24), CRYPT_GEN_BYTES(12), 2));
             SET @i += 1;
         END
 

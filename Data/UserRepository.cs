@@ -171,6 +171,28 @@ public static class UserRepository
         return null;
     }
 
+    /// <summary>True when an account with this e-mail exists.</summary>
+    public static bool EmailExists(string email)
+    {
+        using var con = UserModuleDb.Open();
+        using var cmd = new SqlCommand("SELECT COUNT(*) FROM Users WHERE Email = @e", con);
+        cmd.Parameters.AddWithValue("@e", email.Trim());
+        return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+    }
+
+    /// <summary>Sets a new password after the e-mail code was verified. Returns an error text, or null when done.</summary>
+    public static string? ResetPassword(string email, string newPassword)
+    {
+        string newSalt = PasswordHasher.GenerateSalt();
+        string newHash = PasswordHasher.Hash(newSalt, newPassword);
+        using var con = UserModuleDb.Open();
+        using var upd = new SqlCommand("UPDATE Users SET PasswordSalt = @s, PasswordHash = @h WHERE Email = @e", con);
+        upd.Parameters.AddWithValue("@s", newSalt);
+        upd.Parameters.AddWithValue("@h", newHash);
+        upd.Parameters.AddWithValue("@e", email.Trim());
+        return upd.ExecuteNonQuery() == 1 ? null : "Account not found.";
+    }
+
     // ------------------------------------------------------------ admin: users
     public static DataTable GetAllUsers() => UserModuleDb.Table(
         @"SELECT u.UserID, u.FullName, u.Email, r.RoleName, ISNULL(c.CompanyName, '-') AS CompanyName,

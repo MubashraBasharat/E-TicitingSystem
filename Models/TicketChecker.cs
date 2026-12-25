@@ -7,7 +7,6 @@ public class TicketChecker : User
 {
     public override string RoleName => "Ticket Checker";
 
-    // TODO (Amna's module): return the ticket scanning form here, e.g.  return new ScanTicketForm();
-    // Until then the checker sees his profile screen.
-    public override Form CreateHomeForm() => new ProfileForm();
+    // Gate screen (Amna's Module 7): the checker validates ticket codes of his own company's events.
+    public override Form CreateHomeForm() => new SmartETicketing.Forms.TicketValidationForm(UserID);
 }
