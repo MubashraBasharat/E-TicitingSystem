@@ -110,7 +110,7 @@ public class LoginForm : Form
                 _failedTries = 0;
                 _lnkForgot.Visible = false;
                 _password.Input.Clear();
-                _lblError.Text = "";
+                _lblError!.Text = "";
             }
         };
 
